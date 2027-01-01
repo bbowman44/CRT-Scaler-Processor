@@ -47,7 +47,7 @@ def find_active_displays():
 
 
 def switch_mode(device_name, mode):
-    settings = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    settings = _read_settings(device_name, win32con.ENUM_CURRENT_SETTINGS)
     # Every switch makes the CRT turn its picture off and on, so skip needless ones.
     if _to_display_mode(settings) == mode:
         return
@@ -66,13 +66,26 @@ def switch_mode(device_name, mode):
 
 
 def restore_default_mode(device_name):
-    current = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
-    default = win32api.EnumDisplaySettings(device_name, win32con.ENUM_REGISTRY_SETTINGS)
+    current = _read_settings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    default = _read_settings(device_name, win32con.ENUM_REGISTRY_SETTINGS)
     if _to_display_mode(current) == _to_display_mode(default):
         return
 
     # Passing no settings tells Windows to go back to its saved default.
     _change_settings(device_name, None, 0, "Could not restore the CRT")
+
+
+def read_screen_area(device_name):
+    settings = _read_settings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    return settings.Position_x, settings.Position_y, settings.PelsWidth, settings.PelsHeight
+
+
+def _read_settings(device_name, which_settings):
+    try:
+        return win32api.EnumDisplaySettings(device_name, which_settings)
+    except pywintypes.error:
+        # Unplugging a display or restarting the graphics driver can change its name.
+        raise DisplayModeError("CRT not found, restart the app")
 
 
 def _change_settings(device_name, settings, flags, error_message):
@@ -91,7 +104,7 @@ def _list_devices():
 
 
 def _read_display(device_name):
-    settings = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    settings = _read_settings(device_name, win32con.ENUM_CURRENT_SETTINGS)
     return Display(
         device_name=device_name,
         monitor_code=_read_monitor_code(device_name),
