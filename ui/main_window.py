@@ -9,6 +9,7 @@ from displays import (
     restore_default_mode,
     switch_mode,
 )
+from game_windows import find_game_windows
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
@@ -17,6 +18,7 @@ PANEL_PADDING = 24
 WIDGET_SPACING = 12
 
 NOT_SELECTED = "--"
+NO_GAME_SELECTED = "Select your game"
 
 
 class MainWindow(tk.Tk):
@@ -29,6 +31,8 @@ class MainWindow(tk.Tk):
         self.displays = find_active_displays()
         self.selected_display = None
         self.mode_to_apply = None
+        self.game_windows = []
+        self.selected_game = None
         self.is_running = False
         self._create_variables()
 
@@ -40,6 +44,7 @@ class MainWindow(tk.Tk):
         self._add_horizontal_divider()
         self._build_start_stop_bar()
 
+        self._refresh_game_windows()
         self._prevent_shrinking_below_content()
         self.protocol("WM_DELETE_WINDOW", self._on_window_closed)
 
@@ -50,7 +55,7 @@ class MainWindow(tk.Tk):
 
     def _create_variables(self):
         self.selected_monitor = tk.StringVar(value="Select your CRT")
-        self.selected_game_window = tk.StringVar(value=placeholders.GAME_WINDOWS[0])
+        self.selected_game_window = tk.StringVar(value=NO_GAME_SELECTED)
         self.selected_mode = tk.StringVar(value="Select your CRT first")
         self.keep_widescreen = tk.BooleanVar(value=False)
 
@@ -135,16 +140,22 @@ class MainWindow(tk.Tk):
         )
         self.monitor_dropdown.bind("<<ComboboxSelected>>", self._on_monitor_selected)
 
-        self._add_dropdown(
-            panel, 1, "Game window", self.selected_game_window, placeholders.GAME_WINDOWS
+        self.game_dropdown = self._add_dropdown(
+            panel, 1, "Game window", self.selected_game_window, []
         )
+        self.game_dropdown.bind("<<ComboboxSelected>>", self._on_game_selected)
 
-        self.mode_dropdown = self._add_dropdown(panel, 2, "Mode", self.selected_mode, [])
+        windowed_hint_label = ttk.Label(panel, text="Set your game to windowed mode first")
+        windowed_hint_label.grid(row=2, column=1, sticky="w")
+
+        self.mode_dropdown = self._add_dropdown(panel, 3, "Mode", self.selected_mode, [])
         self.mode_dropdown.configure(state="disabled")
         self.mode_dropdown.bind("<<ComboboxSelected>>", self._on_mode_selected)
 
-        refresh_games_button = ttk.Button(panel, text="Refresh")
-        refresh_games_button.grid(row=1, column=2, padx=(WIDGET_SPACING, 0))
+        self.refresh_button = ttk.Button(
+            panel, text="Refresh", command=self._refresh_game_windows
+        )
+        self.refresh_button.grid(row=1, column=2, padx=(WIDGET_SPACING, 0))
 
         widescreen_checkbox = ttk.Checkbutton(
             panel,
@@ -152,10 +163,10 @@ class MainWindow(tk.Tk):
             variable=self.keep_widescreen,
             command=self._on_widescreen_toggled,
         )
-        widescreen_checkbox.grid(row=3, column=1, sticky="w", pady=WIDGET_SPACING)
+        widescreen_checkbox.grid(row=4, column=1, sticky="w", pady=WIDGET_SPACING)
 
         save_profile_button = ttk.Button(panel, text="Save profile for this game")
-        save_profile_button.grid(row=4, column=1, sticky="w", pady=(WIDGET_SPACING, 0))
+        save_profile_button.grid(row=5, column=1, sticky="w", pady=(WIDGET_SPACING, 0))
 
         return panel
 
@@ -239,6 +250,24 @@ class MainWindow(tk.Tk):
         self._choose_mode(current_mode)
         self.start_button.configure(state="normal")
 
+    def _refresh_game_windows(self):
+        self.game_windows = find_game_windows()
+        self.game_dropdown.configure(values=self.game_windows)
+
+        for window in self.game_windows:
+            if self.selected_game and window.handle == self.selected_game.handle:
+                self._choose_game(window)
+                return
+        self.selected_game = None
+        self.selected_game_window.set(NO_GAME_SELECTED)
+
+    def _on_game_selected(self, event):
+        self._choose_game(self.game_windows[self.game_dropdown.current()])
+
+    def _choose_game(self, window):
+        self.selected_game = window
+        self.selected_game_window.set(window)
+
     def _on_mode_selected(self, event):
         self._choose_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
 
@@ -275,9 +304,11 @@ class MainWindow(tk.Tk):
         self.status.set("Running" if is_running else "Ready")
         self.start_button.configure(state="disabled" if is_running else "normal")
         self.stop_button.configure(state="normal" if is_running else "disabled")
+        self.refresh_button.configure(state="disabled" if is_running else "normal")
 
         dropdown_state = "disabled" if is_running else "readonly"
         self.monitor_dropdown.configure(state=dropdown_state)
+        self.game_dropdown.configure(state=dropdown_state)
         self.mode_dropdown.configure(state=dropdown_state)
 
     def _on_widescreen_toggled(self):

@@ -4,7 +4,7 @@ A Windows app, written in Python, that moves a game to my CRT, makes it
 borderless, sets the right resolution, and puts everything back when I'm done.
 
 ## How it works
-1. Open the game or emulator
+1. Open the game or emulator and set it to windowed mode
 2. Open CRT Scaler, then pick the CRT, the game and the mode
 3. Press Start: the CRT changes mode and the game fills it, borderless
 4. Press Stop or the hotkey, or close the game or the app: everything goes back
@@ -25,15 +25,16 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 - [x] Restore 768p @ 90 Hz
 
 ## Game window
-- [ ] List running exes that have a visible window
-- [ ] Choose the game to manage
+- [x] List running exes that have a visible window
+- [x] Choose the game to manage
+- [ ] If the game is fullscreen or already borderless, warn me and don't start
 - [ ] Make its window borderless
 - [ ] Move it to the CRT and fill the screen
 - [ ] On Stop, return the window to its original position, size and border
 
 ## App
-- [ ] Main window: pick monitor, game and mode
-- [ ] Start and Stop buttons
+- [x] Main window: pick monitor, game and mode
+- [x] Start and Stop buttons
 - [ ] Widescreen checkbox: keep 16:9 with black bars, or fill 4:3
 - [ ] Global hotkey to stop and restore, even while in a game
 - [ ] Remember the chosen CRT

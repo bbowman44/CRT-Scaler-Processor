@@ -7,7 +7,7 @@ back.
 > **Status:** planning. Nothing works yet.
 
 ## How it works
-1. Open a game or emulator
+1. Open a game or emulator and set it to windowed mode
 2. Open CRT Scaler, then pick the CRT, the game and the mode
 3. Press Start to play on the CRT
 4. Press Stop or the hotkey, or close the game or the app, to put everything back
