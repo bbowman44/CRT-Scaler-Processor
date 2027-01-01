@@ -20,6 +20,20 @@ back.
 These are for my monitor, a Sony Multiscan 200SF. The 240p mode is a custom
 resolution that has to be added to Windows separately.
 
+## Running it
+You need Windows and Python 3.15 or newer. The only package to install is
+`pywin32`, which lets Python work with Windows displays and windows:
+
+```powershell
+python -m pip install pywin32
+```
+
+Then start the app from this folder:
+
+```powershell
+python CRT-Scaler.py
+```
+
 ## Plan
 First get switching modes and restoring them working, then moving the game
 window, then the hotkey and saved profiles. The full checklist is in

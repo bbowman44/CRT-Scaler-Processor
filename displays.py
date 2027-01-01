@@ -1,0 +1,95 @@
+from dataclasses import dataclass
+from itertools import count
+
+import pywintypes
+import win32api
+import win32con
+
+
+@dataclass(frozen=True)
+class DisplayMode:
+    width: int
+    height: int
+    refresh_rate: int
+
+    def __str__(self):
+        return f"{self.width} x {self.height} @ {self.refresh_rate} Hz"
+
+    @property
+    def short_name(self):
+        return f"{self.height}p @ {self.refresh_rate} Hz"
+
+
+@dataclass
+class Display:
+    device_name: str
+    monitor_code: str
+    x: int
+    y: int
+    current_mode: DisplayMode
+    available_modes: list[DisplayMode]
+
+    def __str__(self):
+        number = self.device_name.removeprefix(r"\\.\DISPLAY")
+        return f"Display {number} - {self.current_mode}"
+
+
+def find_active_displays():
+    return [
+        _read_display(device.DeviceName)
+        for device in _list_devices()
+        if device.StateFlags & win32con.DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+    ]
+
+
+def _list_devices():
+    for index in count():
+        try:
+            yield win32api.EnumDisplayDevices(None, index)
+        except pywintypes.error:
+            # Windows signals the end of the list with an error.
+            return
+
+
+def _read_display(device_name):
+    settings = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    return Display(
+        device_name=device_name,
+        monitor_code=_read_monitor_code(device_name),
+        x=settings.Position_x,
+        y=settings.Position_y,
+        current_mode=_to_display_mode(settings),
+        available_modes=_read_available_modes(device_name),
+    )
+
+
+def _read_monitor_code(device_name):
+    # DeviceID looks like MONITOR\ITEF966\{...}\0005. Only the second part stays
+    # the same when Windows renumbers the displays.
+    monitor = win32api.EnumDisplayDevices(device_name, 0)
+    return monitor.DeviceID.split("\\")[1]
+
+
+def _read_available_modes(device_name):
+    # Windows repeats a mode for each color depth and scaling option.
+    modes = set()
+    for index in count():
+        try:
+            settings = win32api.EnumDisplaySettings(device_name, index)
+        except pywintypes.error:
+            break
+        modes.add(_to_display_mode(settings))
+    return sorted(modes, key=lambda mode: (mode.width, mode.height, mode.refresh_rate))
+
+
+def _to_display_mode(settings):
+    return DisplayMode(settings.PelsWidth, settings.PelsHeight, settings.DisplayFrequency)
+
+
+#debugging information if needing to diagnose display code
+if __name__ == "__main__":
+    for display in find_active_displays():
+        print(display)
+        print(f"  Monitor code: {display.monitor_code}")
+        print(f"  Position: {display.x}, {display.y}")
+        print(f"  Available modes: {len(display.available_modes)}")
