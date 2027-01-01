@@ -3,7 +3,12 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-from displays import find_active_displays
+from displays import (
+    DisplayModeError,
+    find_active_displays,
+    restore_default_mode,
+    switch_mode,
+)
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
@@ -23,6 +28,8 @@ class MainWindow(tk.Tk):
 
         self.displays = find_active_displays()
         self.selected_display = None
+        self.mode_to_apply = None
+        self.is_running = False
         self._create_variables()
 
         self._build_header()
@@ -34,6 +41,7 @@ class MainWindow(tk.Tk):
         self._build_start_stop_bar()
 
         self._prevent_shrinking_below_content()
+        self.protocol("WM_DELETE_WINDOW", self._on_window_closed)
 
     def _set_icon(self):
         # Without its own ID, Windows can show Python's icon in the taskbar.
@@ -202,11 +210,23 @@ class MainWindow(tk.Tk):
         reminder_label = ttk.Label(bar, text="stops and restores the CRT")
         reminder_label.pack(side="left", padx=(8, 0))
 
-        start_button = ttk.Button(bar, text="Start", style="Start.TButton")
-        start_button.pack(side="right")
+        self.start_button = ttk.Button(
+            bar,
+            text="Start",
+            style="Start.TButton",
+            state="disabled",
+            command=self._on_start_clicked,
+        )
+        self.start_button.pack(side="right")
 
-        stop_button = ttk.Button(bar, text="Stop", style="Stop.TButton")
-        stop_button.pack(side="right", padx=WIDGET_SPACING)
+        self.stop_button = ttk.Button(
+            bar,
+            text="Stop",
+            style="Stop.TButton",
+            state="disabled",
+            command=self._on_stop_clicked,
+        )
+        self.stop_button.pack(side="right", padx=WIDGET_SPACING)
 
     def _on_monitor_selected(self, event):
         self.selected_display = self.displays[self.monitor_dropdown.current()]
@@ -216,16 +236,49 @@ class MainWindow(tk.Tk):
             values=self.selected_display.available_modes, state="readonly"
         )
         self.selected_mode.set(current_mode)
-        self._show_mode(current_mode)
+        self._choose_mode(current_mode)
+        self.start_button.configure(state="normal")
 
     def _on_mode_selected(self, event):
-        self._show_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
+        self._choose_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
 
-    def _show_mode(self, mode):
+    def _choose_mode(self, mode):
+        self.mode_to_apply = mode
         self.mode_name.set(mode.short_name)
         self.resolution.set(f"{mode.width} x {mode.height}")
         self.refresh_rate.set(f"{mode.refresh_rate} Hz")
         self.frame_cap.set(f"{mode.refresh_rate} FPS")
+
+    def _on_start_clicked(self):
+        try:
+            switch_mode(self.selected_display.device_name, self.mode_to_apply)
+        except DisplayModeError as error:
+            self.status.set(str(error))
+            return
+        self._set_running(True)
+
+    def _on_stop_clicked(self):
+        try:
+            restore_default_mode(self.selected_display.device_name)
+        except DisplayModeError as error:
+            self.status.set(str(error))
+            return
+        self._set_running(False)
+
+    def _on_window_closed(self):
+        if self.is_running:
+            self._on_stop_clicked()
+        self.destroy()
+
+    def _set_running(self, is_running):
+        self.is_running = is_running
+        self.status.set("Running" if is_running else "Ready")
+        self.start_button.configure(state="disabled" if is_running else "normal")
+        self.stop_button.configure(state="normal" if is_running else "disabled")
+
+        dropdown_state = "disabled" if is_running else "readonly"
+        self.monitor_dropdown.configure(state=dropdown_state)
+        self.mode_dropdown.configure(state=dropdown_state)
 
     def _on_widescreen_toggled(self):
         self.aspect_ratio.set("16:9" if self.keep_widescreen.get() else "4:3")

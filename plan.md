@@ -17,12 +17,12 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 | 768p @ 90 Hz | PC games, and the default to restore |
 
 ## Display
-- [ ] Detect all monitors and choose which one is the CRT
-- [ ] Detect the resolutions and refresh rates it supports
-- [ ] Add the custom 240p @ 120 Hz mode (outside the app)
-- [ ] Switch to the chosen mode temporarily
+- [x] Detect all monitors and choose which one is the CRT
+- [x] Detect the resolutions and refresh rates it supports
+- [x] Add the custom 240p @ 120 Hz mode (outside the app)
+- [x] Switch to the chosen mode temporarily
 - [ ] If a mode fails, show an error and leave everything as it was
-- [ ] Restore 768p @ 90 Hz
+- [x] Restore 768p @ 90 Hz
 
 ## Game window
 - [ ] List running exes that have a visible window
@@ -42,8 +42,8 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 ## Always restore when
 - [ ] I press Stop or the hotkey
 - [ ] The game closes
-- [ ] The app closes
-- [ ] The app crashes or is force-closed
+- [x] The app closes
+- [x] The app crashes or is force-closed
 
 ## Frame pacing
 - [ ] Set the frame cap and VSync per game (emulator, game or Adrenalin)
