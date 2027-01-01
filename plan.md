@@ -27,10 +27,10 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 ## Game window
 - [x] List running exes that have a visible window
 - [x] Choose the game to manage
-- [ ] If the game is fullscreen or already borderless, warn me and don't start
-- [ ] Make its window borderless
-- [ ] Move it to the CRT and fill the screen
-- [ ] On Stop, return the window to its original position, size and border
+- [x] If the game is fullscreen or already borderless, warn me and don't start
+- [x] Make its window borderless
+- [x] Move it to the CRT and fill the screen
+- [x] On Stop, return the window to its original position, size and border
 
 ## App
 - [x] Main window: pick monitor, game and mode
@@ -42,7 +42,7 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 
 ## Always restore when
 - [ ] I press Stop or the hotkey
-- [ ] The game closes
+- [x] The game closes
 - [x] The app closes
 - [x] The app crashes or is force-closed
 

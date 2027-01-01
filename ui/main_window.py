@@ -14,6 +14,7 @@ from game_windows import (
     GameWindowError,
     ensure_fills_area,
     find_game_windows,
+    is_open,
     move_borderless,
     prepare_window,
     restore_window,
@@ -30,6 +31,7 @@ NO_GAME_SELECTED = "Select your game"
 
 SIZE_CHECK_COUNT = 4
 SIZE_CHECK_INTERVAL_MS = 500
+GAME_OPEN_CHECK_INTERVAL_MS = 1000
 
 
 class MainWindow(tk.Tk):
@@ -316,6 +318,20 @@ class MainWindow(tk.Tk):
             return
         self._set_running(True)
         self.after(SIZE_CHECK_INTERVAL_MS, self._check_game_size, SIZE_CHECK_COUNT)
+        self.after(GAME_OPEN_CHECK_INTERVAL_MS, self._check_game_open)
+
+    def _check_game_open(self):
+        if not self.is_running:
+            return
+        if is_open(self.selected_game.handle):
+            self.after(GAME_OPEN_CHECK_INTERVAL_MS, self._check_game_open)
+            return
+
+        # Tried only once. Retrying every second could make the CRT blink repeatedly.
+        self._on_stop_clicked()
+        if not self.is_running:
+            self._refresh_game_windows()
+            self.status.set("Game closed, CRT restored")
 
     def _check_game_size(self, checks_left):
         # Some games change their size back shortly after being moved.

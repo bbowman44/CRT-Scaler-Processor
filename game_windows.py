@@ -56,8 +56,12 @@ def find_game_windows():
     return sorted(windows, key=lambda window: window.exe_name.lower())
 
 
+def is_open(handle):
+    return bool(win32gui.IsWindow(handle))
+
+
 def prepare_window(handle):
-    if not win32gui.IsWindow(handle):
+    if not is_open(handle):
         raise GameWindowError("The game is closed")
     try:
         if win32gui.IsIconic(handle):
@@ -94,7 +98,7 @@ def ensure_fills_area(handle, x, y, width, height):
 
 
 def restore_window(original):
-    if not win32gui.IsWindow(original.handle):
+    if not is_open(original.handle):
         return
     try:
         if win32gui.IsIconic(original.handle):
