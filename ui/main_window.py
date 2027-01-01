@@ -3,12 +3,15 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+from displays import find_active_displays
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
 
 PANEL_PADDING = 24
 WIDGET_SPACING = 12
+
+NOT_SELECTED = "--"
 
 
 class MainWindow(tk.Tk):
@@ -18,6 +21,8 @@ class MainWindow(tk.Tk):
         self._set_icon()
         theme.apply_theme(self)
 
+        self.displays = find_active_displays()
+        self.selected_display = None
         self._create_variables()
 
         self._build_header()
@@ -36,16 +41,17 @@ class MainWindow(tk.Tk):
         self.iconbitmap(default=ICON_PATH)
 
     def _create_variables(self):
-        self.selected_monitor = tk.StringVar(value=placeholders.MONITORS[0])
+        self.selected_monitor = tk.StringVar(value="Select your CRT")
         self.selected_game_window = tk.StringVar(value=placeholders.GAME_WINDOWS[0])
-        self.selected_mode = tk.StringVar(value=placeholders.SELECTED_MODE)
+        self.selected_mode = tk.StringVar(value="Select your CRT first")
         self.keep_widescreen = tk.BooleanVar(value=False)
 
         self.status = tk.StringVar(value=placeholders.STATUS)
-        self.resolution = tk.StringVar(value=placeholders.RESOLUTION)
-        self.refresh_rate = tk.StringVar(value=placeholders.REFRESH_RATE)
-        self.frame_cap = tk.StringVar(value=placeholders.FRAME_CAP)
-        self.aspect_ratio = tk.StringVar(value=placeholders.ASPECT_RATIO)
+        self.mode_name = tk.StringVar(value="No CRT selected")
+        self.resolution = tk.StringVar(value=NOT_SELECTED)
+        self.refresh_rate = tk.StringVar(value=NOT_SELECTED)
+        self.frame_cap = tk.StringVar(value=NOT_SELECTED)
+        self.aspect_ratio = tk.StringVar(value="4:3")
         self.start_hotkey = tk.StringVar(value=placeholders.START_HOTKEY)
         self.stop_hotkey = tk.StringVar(value=placeholders.STOP_HOTKEY)
 
@@ -71,12 +77,12 @@ class MainWindow(tk.Tk):
         summary = ttk.Frame(self, style="Summary.TFrame", padding=(PANEL_PADDING, 18))
         summary.pack(fill="x")
 
-        selected_mode_label = ttk.Label(
+        mode_name_label = ttk.Label(
             summary,
-            textvariable=self.selected_mode,
+            textvariable=self.mode_name,
             style="SelectedMode.Summary.TLabel",
         )
-        selected_mode_label.pack(side="left", padx=(0, PANEL_PADDING))
+        mode_name_label.pack(side="left", padx=(0, PANEL_PADDING))
 
         details = ttk.Frame(summary, style="Summary.TFrame")
         details.pack(side="right")
@@ -116,11 +122,18 @@ class MainWindow(tk.Tk):
         panel = ttk.Frame(parent, padding=PANEL_PADDING)
         panel.columnconfigure(1, weight=1)
 
-        self._add_dropdown(panel, 0, "CRT monitor", self.selected_monitor, placeholders.MONITORS)
+        self.monitor_dropdown = self._add_dropdown(
+            panel, 0, "CRT monitor", self.selected_monitor, self.displays
+        )
+        self.monitor_dropdown.bind("<<ComboboxSelected>>", self._on_monitor_selected)
+
         self._add_dropdown(
             panel, 1, "Game window", self.selected_game_window, placeholders.GAME_WINDOWS
         )
-        self._add_dropdown(panel, 2, "Mode", self.selected_mode, placeholders.MODES)
+
+        self.mode_dropdown = self._add_dropdown(panel, 2, "Mode", self.selected_mode, [])
+        self.mode_dropdown.configure(state="disabled")
+        self.mode_dropdown.bind("<<ComboboxSelected>>", self._on_mode_selected)
 
         refresh_games_button = ttk.Button(panel, text="Refresh")
         refresh_games_button.grid(row=1, column=2, padx=(WIDGET_SPACING, 0))
@@ -129,6 +142,7 @@ class MainWindow(tk.Tk):
             panel,
             text="Keep 16:9 with black bars",
             variable=self.keep_widescreen,
+            command=self._on_widescreen_toggled,
         )
         widescreen_checkbox.grid(row=3, column=1, sticky="w", pady=WIDGET_SPACING)
 
@@ -150,6 +164,7 @@ class MainWindow(tk.Tk):
             width=34,
         )
         dropdown.grid(row=row, column=1, sticky="ew", pady=6)
+        return dropdown
 
     def _create_hotkeys_panel(self, parent):
         panel = ttk.Frame(parent, style="Hotkeys.TFrame", padding=PANEL_PADDING)
@@ -192,6 +207,28 @@ class MainWindow(tk.Tk):
 
         stop_button = ttk.Button(bar, text="Stop", style="Stop.TButton")
         stop_button.pack(side="right", padx=WIDGET_SPACING)
+
+    def _on_monitor_selected(self, event):
+        self.selected_display = self.displays[self.monitor_dropdown.current()]
+        current_mode = self.selected_display.current_mode
+
+        self.mode_dropdown.configure(
+            values=self.selected_display.available_modes, state="readonly"
+        )
+        self.selected_mode.set(current_mode)
+        self._show_mode(current_mode)
+
+    def _on_mode_selected(self, event):
+        self._show_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
+
+    def _show_mode(self, mode):
+        self.mode_name.set(mode.short_name)
+        self.resolution.set(f"{mode.width} x {mode.height}")
+        self.refresh_rate.set(f"{mode.refresh_rate} Hz")
+        self.frame_cap.set(f"{mode.refresh_rate} FPS")
+
+    def _on_widescreen_toggled(self):
+        self.aspect_ratio.set("16:9" if self.keep_widescreen.get() else "4:3")
 
     def _prevent_shrinking_below_content(self):
         # tkinter only knows the size its content needs after processing the layout.

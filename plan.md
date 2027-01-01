@@ -49,6 +49,7 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 - [ ] Set the frame cap and VSync per game (emulator, game or Adrenalin)
 
 ## Maybe later
+- [ ] Hide the modes I don't want in the Mode list
 - [ ] Start automatically when a saved exe launches
 - [ ] Set the frame cap from the app
 - [ ] Capture and scale games that won't resize
