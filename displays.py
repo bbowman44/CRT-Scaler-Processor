@@ -34,12 +34,51 @@ class Display:
         return f"Display {number} - {self.current_mode}"
 
 
+class DisplayModeError(Exception):
+    pass
+
+
 def find_active_displays():
     return [
         _read_display(device.DeviceName)
         for device in _list_devices()
         if device.StateFlags & win32con.DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
     ]
+
+
+def switch_mode(device_name, mode):
+    settings = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    # Every switch makes the CRT turn its picture off and on, so skip needless ones.
+    if _to_display_mode(settings) == mode:
+        return
+
+    settings.PelsWidth = mode.width
+    settings.PelsHeight = mode.height
+    settings.DisplayFrequency = mode.refresh_rate
+    settings.Fields = (
+        win32con.DM_PELSWIDTH | win32con.DM_PELSHEIGHT | win32con.DM_DISPLAYFREQUENCY
+    )
+
+    error_message = f"Windows rejected {mode}"
+    _change_settings(device_name, settings, win32con.CDS_TEST, error_message)
+    # Despite its name, CDS_FULLSCREEN means "temporary": the saved default is kept.
+    _change_settings(device_name, settings, win32con.CDS_FULLSCREEN, error_message)
+
+
+def restore_default_mode(device_name):
+    current = win32api.EnumDisplaySettings(device_name, win32con.ENUM_CURRENT_SETTINGS)
+    default = win32api.EnumDisplaySettings(device_name, win32con.ENUM_REGISTRY_SETTINGS)
+    if _to_display_mode(current) == _to_display_mode(default):
+        return
+
+    # Passing no settings tells Windows to go back to its saved default.
+    _change_settings(device_name, None, 0, "Could not restore the CRT")
+
+
+def _change_settings(device_name, settings, flags, error_message):
+    result = win32api.ChangeDisplaySettingsEx(device_name, settings, flags)
+    if result != win32con.DISP_CHANGE_SUCCESSFUL:
+        raise DisplayModeError(error_message)
 
 
 def _list_devices():
