@@ -17,8 +17,8 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 | 768p @ 90 Hz | PC games, and the default to restore |
 
 ## Display
-- [ ] Detect all monitors and choose which one is the CRT
-- [ ] Detect the resolutions and refresh rates it supports
+- [x] Detect all monitors and choose which one is the CRT
+- [x] Detect the resolutions and refresh rates it supports
 - [ ] Add the custom 240p @ 120 Hz mode (outside the app)
 - [ ] Switch to the chosen mode temporarily
 - [ ] If a mode fails, show an error and leave everything as it was
