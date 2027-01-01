@@ -6,10 +6,18 @@ from tkinter import ttk
 from displays import (
     DisplayModeError,
     find_active_displays,
+    read_screen_area,
     restore_default_mode,
     switch_mode,
 )
-from game_windows import find_game_windows
+from game_windows import (
+    GameWindowError,
+    ensure_fills_area,
+    find_game_windows,
+    move_borderless,
+    prepare_window,
+    restore_window,
+)
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
@@ -19,6 +27,9 @@ WIDGET_SPACING = 12
 
 NOT_SELECTED = "--"
 NO_GAME_SELECTED = "Select your game"
+
+SIZE_CHECK_COUNT = 4
+SIZE_CHECK_INTERVAL_MS = 500
 
 
 class MainWindow(tk.Tk):
@@ -33,6 +44,7 @@ class MainWindow(tk.Tk):
         self.mode_to_apply = None
         self.game_windows = []
         self.selected_game = None
+        self.original_window = None
         self.is_running = False
         self._create_variables()
 
@@ -248,7 +260,7 @@ class MainWindow(tk.Tk):
         )
         self.selected_mode.set(current_mode)
         self._choose_mode(current_mode)
-        self.start_button.configure(state="normal")
+        self._update_start_button()
 
     def _refresh_game_windows(self):
         self.game_windows = find_game_windows()
@@ -260,6 +272,7 @@ class MainWindow(tk.Tk):
                 return
         self.selected_game = None
         self.selected_game_window.set(NO_GAME_SELECTED)
+        self._update_start_button()
 
     def _on_game_selected(self, event):
         self._choose_game(self.game_windows[self.game_dropdown.current()])
@@ -267,6 +280,11 @@ class MainWindow(tk.Tk):
     def _choose_game(self, window):
         self.selected_game = window
         self.selected_game_window.set(window)
+        self._update_start_button()
+
+    def _update_start_button(self):
+        can_start = self.selected_display and self.selected_game and not self.is_running
+        self.start_button.configure(state="normal" if can_start else "disabled")
 
     def _on_mode_selected(self, event):
         self._choose_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
@@ -280,29 +298,74 @@ class MainWindow(tk.Tk):
 
     def _on_start_clicked(self):
         try:
-            switch_mode(self.selected_display.device_name, self.mode_to_apply)
+            # Done before switching, so a refused game never makes the CRT blink, and
+            # the saved position is from before Windows rearranges anything.
+            self.original_window = prepare_window(self.selected_game.handle)
+        except GameWindowError as error:
+            self.status.set(str(error))
+            return
+
+        device_name = self.selected_display.device_name
+        try:
+            switch_mode(device_name, self.mode_to_apply)
+            move_borderless(self.original_window, *read_screen_area(device_name))
+        except (DisplayModeError, GameWindowError) as error:
+            self._restore_game()
+            if self._restore_crt():
+                self.status.set(str(error))
+            return
+        self._set_running(True)
+        self.after(SIZE_CHECK_INTERVAL_MS, self._check_game_size, SIZE_CHECK_COUNT)
+
+    def _check_game_size(self, checks_left):
+        # Some games change their size back shortly after being moved.
+        if not self.is_running:
+            return
+        try:
+            crt_area = read_screen_area(self.selected_display.device_name)
         except DisplayModeError as error:
             self.status.set(str(error))
             return
-        self._set_running(True)
+        fills_crt = ensure_fills_area(self.selected_game.handle, *crt_area)
+
+        if checks_left > 1:
+            self.after(SIZE_CHECK_INTERVAL_MS, self._check_game_size, checks_left - 1)
+        elif not fills_crt:
+            self.status.set("The game won't fit the CRT")
 
     def _on_stop_clicked(self):
+        game_error = self._restore_game()
+        if self._restore_crt():
+            self._set_running(False)
+            if game_error:
+                self.status.set(game_error)
+
+    def _restore_game(self):
+        try:
+            restore_window(self.original_window)
+        except GameWindowError as error:
+            return str(error)
+        return None
+
+    def _restore_crt(self):
         try:
             restore_default_mode(self.selected_display.device_name)
         except DisplayModeError as error:
             self.status.set(str(error))
-            return
-        self._set_running(False)
+            return False
+        return True
 
     def _on_window_closed(self):
-        if self.is_running:
-            self._on_stop_clicked()
-        self.destroy()
+        try:
+            if self.is_running:
+                self._on_stop_clicked()
+        finally:
+            self.destroy()
 
     def _set_running(self, is_running):
         self.is_running = is_running
         self.status.set("Running" if is_running else "Ready")
-        self.start_button.configure(state="disabled" if is_running else "normal")
+        self._update_start_button()
         self.stop_button.configure(state="normal" if is_running else "disabled")
         self.refresh_button.configure(state="disabled" if is_running else "normal")
 

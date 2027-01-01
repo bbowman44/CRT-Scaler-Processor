@@ -4,7 +4,8 @@ A Windows app, written in Python, that moves a game to a CRT monitor, makes it
 borderless and sets the right resolution. When you're done, it puts everything
 back.
 
-> **Status:** planning. Nothing works yet.
+> **Status:** in development. Switching modes and moving games works. Hotkeys,
+> profiles and the 16:9 option do not yet.
 
 ## How it works
 1. Open a game or emulator and set it to windowed mode
@@ -33,6 +34,32 @@ Then start the app from this folder:
 ```powershell
 python CRT-Scaler.py
 ```
+
+## Tips
+- **Use windowed mode.** The app refuses games that are minimized, fullscreen or
+  already borderless.
+- **Emulators:** after pressing Start, use the emulator's own fullscreen key (often
+  F11 or Alt+Enter) to hide its menus. Leave fullscreen before pressing Stop.
+- **Game not in the list?** Open it first, then press Refresh.
+- **Game won't move?** If it runs as administrator, run CRT Scaler as administrator.
+- **If CRT Scaler is force-closed,** Windows restores the CRT, but the game stays
+  borderless. Restart the game.
+- **Display scaling:** only tested with every monitor at 100% in Windows.
+
+## Adding the 240p mode
+I added it with [Custom Resolution Utility (CRU)](https://www.monitortests.com/forum/Thread-Custom-Resolution-Utility-CRU).
+These numbers are for my monitor, so check yours supports about 34 kHz horizontal
+and 120 Hz vertical first.
+
+| | Active | Front porch | Sync width | Back porch | Total |
+|---|---|---|---|---|---|
+| Horizontal | 640 | 16 | 96 | 48 | 800 |
+| Vertical | 240 | 3 | 4 | 39 | 286 |
+
+- Run CRU's `restart64.exe` or restart the PC afterward. All screens go black briefly.
+- Use 640 wide, not 320. At 320 the signal is too slow for HDMI.
+- Only pick the 120 Hz version. Windows may also list 240p at 60, 85 and 90 Hz, which
+  can be out of range for the monitor.
 
 ## Plan
 First get switching modes and restoring them working, then moving the game
