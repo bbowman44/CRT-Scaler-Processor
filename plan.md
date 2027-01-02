@@ -36,8 +36,8 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 - [x] Main window: pick monitor, game and mode
 - [x] Start and Stop buttons
 - [x] One global hotkey to start and stop, even while in a game
-- [ ] Remember the chosen CRT
-- [ ] Save a profile per exe
+- [x] Remember the chosen CRT
+- [x] Save profiles with a monitor, mode and game, and put up to three on hotkeys
 
 ## Always restore when
 - [x] I press Stop or the hotkey

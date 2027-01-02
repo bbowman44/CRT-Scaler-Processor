@@ -4,8 +4,6 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
-import win32con
-
 from displays import (
     DisplayModeError,
     find_active_displays,
@@ -14,6 +12,7 @@ from displays import (
     switch_mode,
 )
 from game_windows import (
+    UNKNOWN_EXE,
     GameWindowError,
     ensure_fills_area,
     find_game_windows,
@@ -22,31 +21,30 @@ from game_windows import (
     prepare_window,
     restore_window,
 )
-from hotkey import GlobalHotkey, KeyCombination
-from settings import load_hotkey, load_last_display, save_hotkey, save_last_display
+from hotkey import DEFAULT_HOTKEY, DEFAULT_PROFILE_HOTKEYS
+from profiles import Profile
+from settings import (
+    load_hotkey_profiles,
+    load_last_display,
+    load_profiles,
+    save_last_display,
+    save_profiles,
+)
 from ui import placeholders, theme
+from ui.hotkeys_panel import HotkeysPanel
+from ui.theme import PANEL_PADDING, WIDGET_SPACING
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
 
-PANEL_PADDING = 24
-WIDGET_SPACING = 12
-
 NOT_SELECTED = "--"
 NO_GAME_SELECTED = "Select your game"
+NO_PROFILE_SELECTED = "Select a profile"
+NO_HOTKEY_PROFILE = "No profile"
 
 SIZE_CHECK_COUNT = 4
 SIZE_CHECK_INTERVAL_MS = 500
 GAME_OPEN_CHECK_INTERVAL_MS = 1000
-HOTKEY_CHECK_INTERVAL_MS = 50
 HOTKEY_COOLDOWN_SECONDS = 3
-
-# How tkinter reports held keys, and what Windows calls them.
-TK_MODIFIERS = {
-    0x0004: win32con.MOD_CONTROL,
-    0x20000: win32con.MOD_ALT,
-    0x0001: win32con.MOD_SHIFT,
-}
-
 
 class MainWindow(tk.Tk):
     def __init__(self):
@@ -54,6 +52,7 @@ class MainWindow(tk.Tk):
         self.title("CRT Scaler")
         self._set_icon()
         theme.apply_theme(self)
+        self._ignore_scrolling_on_dropdowns()
 
         self.displays = find_active_displays()
         self.selected_display = None
@@ -62,7 +61,10 @@ class MainWindow(tk.Tk):
         self.selected_game = None
         self.original_window = None
         self.is_running = False
-        self.is_changing_hotkey = False
+        self.hotkey_ready_at = 0
+        self.profiles = load_profiles()
+        self.hotkey_profiles = load_hotkey_profiles()
+        self.selected_profile = None
         self._create_variables()
 
         self._build_header()
@@ -75,19 +77,26 @@ class MainWindow(tk.Tk):
 
         self._select_last_display()
         self._refresh_game_windows()
+        self._show_profiles()
         self._prevent_shrinking_below_content()
         self.protocol("WM_DELETE_WINDOW", self._on_window_closed)
-        self._start_hotkey()
 
     def _set_icon(self):
         # Without its own ID, Windows can show Python's icon in the taskbar.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CRTScaler")
         self.iconbitmap(default=ICON_PATH)
 
+    def _ignore_scrolling_on_dropdowns(self):
+        # Otherwise scrolling over a closed dropdown changes its choice by accident.
+        for event in self.bind_class("TCombobox"):
+            if "MouseWheel" in event or "TouchpadScroll" in event:
+                self.unbind_class("TCombobox", event)
+
     def _create_variables(self):
         self.selected_monitor = tk.StringVar(value="Select your CRT")
         self.selected_game_window = tk.StringVar(value=NO_GAME_SELECTED)
         self.selected_mode = tk.StringVar(value="Select your CRT first")
+        self.selected_profile_name = tk.StringVar(value=NO_PROFILE_SELECTED)
         self.keep_widescreen = tk.BooleanVar(value=False)
 
         self.status = tk.StringVar(value=placeholders.STATUS)
@@ -96,8 +105,6 @@ class MainWindow(tk.Tk):
         self.refresh_rate = tk.StringVar(value=NOT_SELECTED)
         self.frame_cap = tk.StringVar(value=NOT_SELECTED)
         self.aspect_ratio = tk.StringVar(value="4:3")
-        self.hotkey_name = tk.StringVar()
-        self.hotkey_field = tk.StringVar()
 
     def _add_horizontal_divider(self):
         divider = tk.Frame(self, background=theme.BORDER_COLOR, height=theme.DIVIDER_THICKNESS)
@@ -159,8 +166,23 @@ class MainWindow(tk.Tk):
 
         self._add_vertical_divider(container, column=1)
 
-        hotkeys_panel = self._create_hotkeys_panel(container)
-        hotkeys_panel.grid(row=0, column=2, sticky="nsew")
+        self.hotkeys_panel = HotkeysPanel(container, self.status, self._update_start_button)
+        self.hotkeys_panel.grid(row=0, column=2, sticky="nsew")
+        self._add_hotkeys()
+
+    def _add_hotkeys(self):
+        self.start_stop_hotkey = self.hotkeys_panel.add_hotkey(
+            "Start / Stop", "hotkey", DEFAULT_HOTKEY, self._on_start_stop_hotkey
+        )
+        self.profile_hotkeys = [
+            self.hotkeys_panel.add_profile_hotkey(
+                f"profile_{index + 1}_hotkey",
+                default,
+                lambda index=index: self._select_profile(self.hotkey_profiles[index]),
+                lambda event, index=index: self._on_hotkey_profile_picked(index),
+            )
+            for index, default in enumerate(DEFAULT_PROFILE_HOTKEYS)
+        ]
 
     def _create_setup_panel(self, parent):
         panel = ttk.Frame(parent, padding=PANEL_PADDING)
@@ -196,8 +218,22 @@ class MainWindow(tk.Tk):
         )
         widescreen_checkbox.grid(row=4, column=1, sticky="w", pady=WIDGET_SPACING)
 
-        save_profile_button = ttk.Button(panel, text="Save profile for this game")
-        save_profile_button.grid(row=5, column=1, sticky="w", pady=(WIDGET_SPACING, 0))
+        self.save_profile_button = ttk.Button(
+            panel, text="Save as profile", command=self._on_save_profile_clicked
+        )
+        self.save_profile_button.grid(row=5, column=1, sticky="w", pady=WIDGET_SPACING)
+
+        self.profile_dropdown = self._add_dropdown(
+            panel, 6, "Profile", self.selected_profile_name, []
+        )
+        self.profile_dropdown.bind("<<ComboboxSelected>>", self._on_profile_selected)
+
+        self.delete_profile_button = ttk.Button(
+            panel, text="Delete", command=self._on_delete_profile_clicked
+        )
+        self.delete_profile_button.grid(
+            row=6, column=2, sticky="ew", padx=(WIDGET_SPACING, 0)
+        )
 
         return panel
 
@@ -216,36 +252,13 @@ class MainWindow(tk.Tk):
         dropdown.grid(row=row, column=1, sticky="ew", pady=6)
         return dropdown
 
-    def _create_hotkeys_panel(self, parent):
-        panel = ttk.Frame(parent, style="Hotkeys.TFrame", padding=PANEL_PADDING)
-
-        heading_label = ttk.Label(panel, text="Hotkey", style="Heading.Hotkeys.TLabel")
-        heading_label.grid(row=0, column=0, sticky="w")
-
-        self._add_hotkey(panel, 1, "Start / Stop", self.hotkey_field)
-
-        return panel
-
-    def _add_hotkey(self, parent, first_row, name, hotkey_variable):
-        name_label = ttk.Label(parent, text=name, style="Hotkeys.TLabel")
-        name_label.grid(row=first_row, column=0, sticky="w", pady=(WIDGET_SPACING, 4))
-
-        key_combination_label = ttk.Label(
-            parent,
-            textvariable=hotkey_variable,
-            style="KeyCombination.Hotkeys.TLabel",
-            width=18,
-        )
-        key_combination_label.grid(row=first_row + 1, column=0, sticky="nsew")
-
-        self.change_button = ttk.Button(parent, text="Change", command=self._on_change_clicked)
-        self.change_button.grid(row=first_row + 1, column=1, padx=(8, 0))
-
     def _build_start_stop_bar(self):
         bar = ttk.Frame(self, padding=(PANEL_PADDING, 18))
         bar.pack(fill="x")
 
-        hotkey_label = ttk.Label(bar, textvariable=self.hotkey_name, style="Heading.TLabel")
+        hotkey_label = ttk.Label(
+            bar, textvariable=self.start_stop_hotkey.name, style="Heading.TLabel"
+        )
         hotkey_label.pack(side="left")
 
         reminder_label = ttk.Label(bar, text="starts, or stops and restores")
@@ -269,103 +282,147 @@ class MainWindow(tk.Tk):
         )
         self.stop_button.pack(side="right", padx=WIDGET_SPACING)
 
-    def _start_hotkey(self):
-        self.hotkey = GlobalHotkey(load_hotkey())
-        self.hotkey_ready_at = 0
-        self._show_hotkey()
-        if not self.hotkey.is_registered:
-            self.status.set("Hotkey is used by another app")
-        self.bind("<KeyPress>", self._on_key_pressed)
-        self._check_hotkey()
-
-    def _show_hotkey(self):
-        self.hotkey_name.set(self.hotkey.combination)
-        self.hotkey_field.set(self.hotkey.combination)
-
-    def _check_hotkey(self):
-        self.after(HOTKEY_CHECK_INTERVAL_MS, self._check_hotkey)
-        was_pressed = self.hotkey.was_pressed()
-        if self.is_changing_hotkey:
-            # Pressing the hotkey you already have keeps it.
-            if was_pressed:
-                self._finish_changing_hotkey()
-            return
-
+    def _on_start_stop_hotkey(self):
         # The cooldown stops accidental double presses from switching the CRT repeatedly.
-        if was_pressed and time.monotonic() >= self.hotkey_ready_at:
-            self._on_hotkey_pressed()
-            self.hotkey_ready_at = time.monotonic() + HOTKEY_COOLDOWN_SECONDS
-
-    def _on_hotkey_pressed(self):
+        if time.monotonic() < self.hotkey_ready_at:
+            return
         if self.is_running:
             self._on_stop_clicked()
-        elif self.selected_display and self.selected_game:
+        else:
+            self._start_from_hotkey()
+        self.hotkey_ready_at = time.monotonic() + HOTKEY_COOLDOWN_SECONDS
+
+    def _start_from_hotkey(self):
+        # The profile's game may have been opened since the list was last read.
+        self._refresh_game_windows()
+        if self.selected_display and self.selected_game:
             self._on_start_clicked()
         else:
             self.status.set("Choose your CRT and game first")
 
-    def _on_change_clicked(self):
-        if self.is_changing_hotkey:
-            self._finish_changing_hotkey()
-            return
-        self.is_changing_hotkey = True
-        self.hotkey_field.set("Press new keys")
-        self.change_button.configure(text="Cancel")
-        self._update_start_button()
-        # Otherwise keys like Space would also press the focused button.
-        self.focus_set()
+    def _on_profile_selected(self, event):
+        self._select_profile(self.profiles[self.profile_dropdown.current()])
 
-    def _finish_changing_hotkey(self):
-        self.is_changing_hotkey = False
-        self._show_hotkey()
-        self.change_button.configure(text="Change")
-        self.status.set("Ready")
-        self._update_start_button()
+    def _on_hotkey_profile_picked(self, index):
+        choices = [None, *self.profiles]
+        hotkey_profiles = self.hotkey_profiles.copy()
+        hotkey_profiles[index] = choices[self.profile_hotkeys[index].profile_dropdown.current()]
+        self._save_profiles(self.profiles, hotkey_profiles, "Hotkey changed")
 
-    def _on_key_pressed(self, event):
-        if not self.is_changing_hotkey or event.keysym.endswith(("_L", "_R")):
-            return
-        if event.keysym == "Escape":
-            self._finish_changing_hotkey()
-            return
+    def _select_profile(self, profile):
+        display = self._find_display(profile.monitor_code) if profile else None
 
-        modifiers = sum(
-            windows_modifier
-            for tk_modifier, windows_modifier in TK_MODIFIERS.items()
-            if event.state & tk_modifier
-        )
-        combination = KeyCombination(modifiers, event.keycode)
-        if combination.is_allowed:
-            self._change_hotkey(combination)
+        if self.is_running:
+            self.status.set("Press Stop to change profile")
+        elif profile is None:
+            self.status.set("That hotkey has no profile")
+        elif display is None:
+            self.status.set("That monitor is not connected")
+        elif profile.mode not in display.available_modes:
+            self.status.set(f"{profile.mode.short_name} is not available")
         else:
-            self.status.set("Use Ctrl or Alt with another key")
+            self._apply_profile(profile, display)
+        self._show_profiles()
 
-    def _change_hotkey(self, combination):
-        new_hotkey = GlobalHotkey(combination)
-        if not new_hotkey.is_registered:
-            self.status.set("Those keys are used by another app")
-            return
-        self.hotkey.stop()
-        self.hotkey = new_hotkey
-        self._finish_changing_hotkey()
+    def _apply_profile(self, profile, display):
+        self.selected_profile = profile
+        self._choose_display(display, profile.mode)
+        self.status.set("Ready")
+        self._save_display_choice()
+
+        if profile.exe_name:
+            self.selected_game = None
+            self._refresh_game_windows()
+            if self.selected_game is None:
+                self.status.set(f"{profile.exe_name} is not open")
+
+    def _on_save_profile_clicked(self):
+        profile = Profile(
+            self.selected_display.monitor_code, self.mode_to_apply, self._read_selected_exe()
+        )
+        self.selected_profile = profile
+        if profile in self.profiles:
+            self._show_profiles()
+            self.status.set("That profile is already saved")
+        else:
+            self._save_profiles([*self.profiles, profile], self.hotkey_profiles, "Profile saved")
+
+    def _on_delete_profile_clicked(self):
+        deleted = self.selected_profile
+        self.selected_profile = None
+        self._save_profiles(
+            [profile for profile in self.profiles if profile != deleted],
+            [None if profile == deleted else profile for profile in self.hotkey_profiles],
+            "Profile deleted",
+        )
+
+    def _save_profiles(self, profiles, hotkey_profiles, success_message):
         try:
-            save_hotkey(combination)
-            self.status.set("Hotkey changed")
+            save_profiles(profiles, hotkey_profiles)
+            self.profiles = profiles
+            self.hotkey_profiles = hotkey_profiles
+            self.status.set(success_message)
         except OSError:
-            self.status.set("Hotkey changed, but not saved")
+            self.status.set("Could not save profiles")
+        self._show_profiles()
+
+    def _show_profiles(self):
+        names = [self._name_profile(profile) for profile in self.profiles]
+        self.profile_dropdown.configure(values=names)
+        is_saved = self.selected_profile in self.profiles
+        self.selected_profile_name.set(
+            self._name_profile(self.selected_profile) if is_saved else NO_PROFILE_SELECTED
+        )
+
+        for hotkey, profile in zip(self.profile_hotkeys, self.hotkey_profiles, strict=True):
+            hotkey.profile_dropdown.configure(values=[NO_HOTKEY_PROFILE, *names])
+            hotkey.profile_name.set(self._name_profile(profile) if profile else NO_HOTKEY_PROFILE)
+        self._update_profile_buttons()
+
+    def _name_profile(self, profile):
+        display = self._find_display(profile.monitor_code)
+        display_name = display.short_name if display else profile.monitor_code
+        # The game goes last because its name can be too long to fit.
+        return f"{profile.mode.short_name}, {display_name}, {profile.exe_name or 'any game'}"
+
+    def _update_profile_buttons(self):
+        can_save = self.selected_display and not self.is_running
+        can_delete = self.selected_profile in self.profiles and not self.is_running
+        self.save_profile_button.configure(state="normal" if can_save else "disabled")
+        self.delete_profile_button.configure(state="normal" if can_delete else "disabled")
+
+    def _deselect_changed_profile(self):
+        profile = self.selected_profile
+        if profile and not profile.matches(
+            self.selected_display.monitor_code, self.mode_to_apply, self._read_selected_exe()
+        ):
+            self.selected_profile = None
+            self.status.set("Ready")
+        self._show_profiles()
+
+    def _read_selected_exe(self):
+        if self.selected_game is None or self.selected_game.exe_name == UNKNOWN_EXE:
+            return None
+        return self.selected_game.exe_name
+
+    def _find_display(self, monitor_code):
+        for display in self.displays:
+            if display.monitor_code == monitor_code:
+                return display
+        return None
 
     def _select_last_display(self):
         monitor_code, mode = load_last_display()
-        for display in self.displays:
-            if display.monitor_code == monitor_code:
-                is_available = mode in display.available_modes
-                self._choose_display(display, mode if is_available else display.current_mode)
-                return
+        display = self._find_display(monitor_code)
+        if display:
+            is_available = mode in display.available_modes
+            self._choose_display(display, mode if is_available else display.current_mode)
 
     def _on_monitor_selected(self, event):
         display = self.displays[self.monitor_dropdown.current()]
         self._choose_display(display, display.current_mode)
         self._save_display_choice()
+        self._deselect_changed_profile()
 
     def _choose_display(self, display, mode):
         self.selected_display = display
@@ -388,12 +445,17 @@ class MainWindow(tk.Tk):
             if self.selected_game and window.handle == self.selected_game.handle:
                 self._choose_game(window)
                 return
+        for window in self.game_windows:
+            if self.selected_profile and window.exe_name == self.selected_profile.exe_name:
+                self._choose_game(window)
+                return
         self.selected_game = None
         self.selected_game_window.set(NO_GAME_SELECTED)
         self._update_start_button()
 
     def _on_game_selected(self, event):
         self._choose_game(self.game_windows[self.game_dropdown.current()])
+        self._deselect_changed_profile()
 
     def _choose_game(self, window):
         self.selected_game = window
@@ -401,13 +463,14 @@ class MainWindow(tk.Tk):
         self._update_start_button()
 
     def _update_start_button(self):
-        is_busy = self.is_running or self.is_changing_hotkey
+        is_busy = self.is_running or self.hotkeys_panel.changing_row
         can_start = self.selected_display and self.selected_game and not is_busy
         self.start_button.configure(state="normal" if can_start else "disabled")
 
     def _on_mode_selected(self, event):
         self._choose_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
         self._save_display_choice()
+        self._deselect_changed_profile()
 
     def _choose_mode(self, mode):
         self.mode_to_apply = mode
@@ -503,12 +566,14 @@ class MainWindow(tk.Tk):
         self._update_start_button()
         self.stop_button.configure(state="normal" if is_running else "disabled")
         self.refresh_button.configure(state="disabled" if is_running else "normal")
-        self.change_button.configure(state="disabled" if is_running else "normal")
+        self.hotkeys_panel.set_enabled(not is_running)
+        self._update_profile_buttons()
 
         dropdown_state = "disabled" if is_running else "readonly"
         self.monitor_dropdown.configure(state=dropdown_state)
         self.game_dropdown.configure(state=dropdown_state)
         self.mode_dropdown.configure(state=dropdown_state)
+        self.profile_dropdown.configure(state=dropdown_state)
 
     def _on_widescreen_toggled(self):
         self.aspect_ratio.set("16:9" if self.keep_widescreen.get() else "4:3")

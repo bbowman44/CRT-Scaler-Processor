@@ -30,8 +30,12 @@ class Display:
     available_modes: list[DisplayMode]
 
     def __str__(self):
+        return f"{self.short_name} - {self.current_mode}"
+
+    @property
+    def short_name(self):
         number = self.device_name.removeprefix(r"\\.\DISPLAY")
-        return f"Display {number} - {self.current_mode}"
+        return f"Display {number}"
 
 
 class DisplayModeError(Exception):
