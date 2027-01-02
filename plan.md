@@ -35,13 +35,12 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 ## App
 - [x] Main window: pick monitor, game and mode
 - [x] Start and Stop buttons
-- [ ] Widescreen checkbox: keep 16:9 with black bars, or fill 4:3
-- [ ] Global hotkey to stop and restore, even while in a game
+- [x] One global hotkey to start and stop, even while in a game
 - [ ] Remember the chosen CRT
 - [ ] Save a profile per exe
 
 ## Always restore when
-- [ ] I press Stop or the hotkey
+- [x] I press Stop or the hotkey
 - [x] The game closes
 - [x] The app closes
 - [x] The app crashes or is force-closed
@@ -50,6 +49,7 @@ borderless, sets the right resolution, and puts everything back when I'm done.
 - [ ] Set the frame cap and VSync per game (emulator, game or Adrenalin)
 
 ## Maybe later
+- [ ] Widescreen checkbox: keep 16:9 with black bars, or fill 4:3
 - [ ] Hide the modes I don't want in the Mode list
 - [ ] Start automatically when a saved exe launches
 - [ ] Set the frame cap from the app
