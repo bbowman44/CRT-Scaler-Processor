@@ -1,7 +1,10 @@
 import ctypes
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
+
+import win32con
 
 from displays import (
     DisplayModeError,
@@ -19,6 +22,8 @@ from game_windows import (
     prepare_window,
     restore_window,
 )
+from hotkey import GlobalHotkey, KeyCombination
+from settings import load_hotkey, save_hotkey
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
@@ -32,6 +37,15 @@ NO_GAME_SELECTED = "Select your game"
 SIZE_CHECK_COUNT = 4
 SIZE_CHECK_INTERVAL_MS = 500
 GAME_OPEN_CHECK_INTERVAL_MS = 1000
+HOTKEY_CHECK_INTERVAL_MS = 50
+HOTKEY_COOLDOWN_SECONDS = 3
+
+# How tkinter reports held keys, and what Windows calls them.
+TK_MODIFIERS = {
+    0x0004: win32con.MOD_CONTROL,
+    0x20000: win32con.MOD_ALT,
+    0x0001: win32con.MOD_SHIFT,
+}
 
 
 class MainWindow(tk.Tk):
@@ -48,6 +62,7 @@ class MainWindow(tk.Tk):
         self.selected_game = None
         self.original_window = None
         self.is_running = False
+        self.is_changing_hotkey = False
         self._create_variables()
 
         self._build_header()
@@ -61,6 +76,7 @@ class MainWindow(tk.Tk):
         self._refresh_game_windows()
         self._prevent_shrinking_below_content()
         self.protocol("WM_DELETE_WINDOW", self._on_window_closed)
+        self._start_hotkey()
 
     def _set_icon(self):
         # Without its own ID, Windows can show Python's icon in the taskbar.
@@ -79,8 +95,8 @@ class MainWindow(tk.Tk):
         self.refresh_rate = tk.StringVar(value=NOT_SELECTED)
         self.frame_cap = tk.StringVar(value=NOT_SELECTED)
         self.aspect_ratio = tk.StringVar(value="4:3")
-        self.start_hotkey = tk.StringVar(value=placeholders.START_HOTKEY)
-        self.stop_hotkey = tk.StringVar(value=placeholders.STOP_HOTKEY)
+        self.hotkey_name = tk.StringVar()
+        self.hotkey_field = tk.StringVar()
 
     def _add_horizontal_divider(self):
         divider = tk.Frame(self, background=theme.BORDER_COLOR, height=theme.DIVIDER_THICKNESS)
@@ -202,11 +218,10 @@ class MainWindow(tk.Tk):
     def _create_hotkeys_panel(self, parent):
         panel = ttk.Frame(parent, style="Hotkeys.TFrame", padding=PANEL_PADDING)
 
-        heading_label = ttk.Label(panel, text="Hotkeys", style="Heading.Hotkeys.TLabel")
+        heading_label = ttk.Label(panel, text="Hotkey", style="Heading.Hotkeys.TLabel")
         heading_label.grid(row=0, column=0, sticky="w")
 
-        self._add_hotkey(panel, 1, "Start", self.start_hotkey)
-        self._add_hotkey(panel, 3, "Stop and restore", self.stop_hotkey)
+        self._add_hotkey(panel, 1, "Start / Stop", self.hotkey_field)
 
         return panel
 
@@ -222,17 +237,17 @@ class MainWindow(tk.Tk):
         )
         key_combination_label.grid(row=first_row + 1, column=0, sticky="nsew")
 
-        change_button = ttk.Button(parent, text="Change")
-        change_button.grid(row=first_row + 1, column=1, padx=(8, 0))
+        self.change_button = ttk.Button(parent, text="Change", command=self._on_change_clicked)
+        self.change_button.grid(row=first_row + 1, column=1, padx=(8, 0))
 
     def _build_start_stop_bar(self):
         bar = ttk.Frame(self, padding=(PANEL_PADDING, 18))
         bar.pack(fill="x")
 
-        stop_hotkey_label = ttk.Label(bar, textvariable=self.stop_hotkey, style="Heading.TLabel")
-        stop_hotkey_label.pack(side="left")
+        hotkey_label = ttk.Label(bar, textvariable=self.hotkey_name, style="Heading.TLabel")
+        hotkey_label.pack(side="left")
 
-        reminder_label = ttk.Label(bar, text="stops and restores the CRT")
+        reminder_label = ttk.Label(bar, text="starts, or stops and restores")
         reminder_label.pack(side="left", padx=(8, 0))
 
         self.start_button = ttk.Button(
@@ -252,6 +267,91 @@ class MainWindow(tk.Tk):
             command=self._on_stop_clicked,
         )
         self.stop_button.pack(side="right", padx=WIDGET_SPACING)
+
+    def _start_hotkey(self):
+        self.hotkey = GlobalHotkey(load_hotkey())
+        self.hotkey_ready_at = 0
+        self._show_hotkey()
+        if not self.hotkey.is_registered:
+            self.status.set("Hotkey is used by another app")
+        self.bind("<KeyPress>", self._on_key_pressed)
+        self._check_hotkey()
+
+    def _show_hotkey(self):
+        self.hotkey_name.set(self.hotkey.combination)
+        self.hotkey_field.set(self.hotkey.combination)
+
+    def _check_hotkey(self):
+        self.after(HOTKEY_CHECK_INTERVAL_MS, self._check_hotkey)
+        was_pressed = self.hotkey.was_pressed()
+        if self.is_changing_hotkey:
+            # Pressing the hotkey you already have keeps it.
+            if was_pressed:
+                self._finish_changing_hotkey()
+            return
+
+        # The cooldown stops accidental double presses from switching the CRT repeatedly.
+        if was_pressed and time.monotonic() >= self.hotkey_ready_at:
+            self._on_hotkey_pressed()
+            self.hotkey_ready_at = time.monotonic() + HOTKEY_COOLDOWN_SECONDS
+
+    def _on_hotkey_pressed(self):
+        if self.is_running:
+            self._on_stop_clicked()
+        elif self.selected_display and self.selected_game:
+            self._on_start_clicked()
+        else:
+            self.status.set("Choose your CRT and game first")
+
+    def _on_change_clicked(self):
+        if self.is_changing_hotkey:
+            self._finish_changing_hotkey()
+            return
+        self.is_changing_hotkey = True
+        self.hotkey_field.set("Press new keys")
+        self.change_button.configure(text="Cancel")
+        self._update_start_button()
+        # Otherwise keys like Space would also press the focused button.
+        self.focus_set()
+
+    def _finish_changing_hotkey(self):
+        self.is_changing_hotkey = False
+        self._show_hotkey()
+        self.change_button.configure(text="Change")
+        self.status.set("Ready")
+        self._update_start_button()
+
+    def _on_key_pressed(self, event):
+        if not self.is_changing_hotkey or event.keysym.endswith(("_L", "_R")):
+            return
+        if event.keysym == "Escape":
+            self._finish_changing_hotkey()
+            return
+
+        modifiers = sum(
+            windows_modifier
+            for tk_modifier, windows_modifier in TK_MODIFIERS.items()
+            if event.state & tk_modifier
+        )
+        combination = KeyCombination(modifiers, event.keycode)
+        if combination.is_allowed:
+            self._change_hotkey(combination)
+        else:
+            self.status.set("Use Ctrl or Alt with another key")
+
+    def _change_hotkey(self, combination):
+        new_hotkey = GlobalHotkey(combination)
+        if not new_hotkey.is_registered:
+            self.status.set("Those keys are used by another app")
+            return
+        self.hotkey.stop()
+        self.hotkey = new_hotkey
+        self._finish_changing_hotkey()
+        try:
+            save_hotkey(combination)
+            self.status.set("Hotkey changed")
+        except OSError:
+            self.status.set("Hotkey changed, but not saved")
 
     def _on_monitor_selected(self, event):
         self.selected_display = self.displays[self.monitor_dropdown.current()]
@@ -285,7 +385,8 @@ class MainWindow(tk.Tk):
         self._update_start_button()
 
     def _update_start_button(self):
-        can_start = self.selected_display and self.selected_game and not self.is_running
+        is_busy = self.is_running or self.is_changing_hotkey
+        can_start = self.selected_display and self.selected_game and not is_busy
         self.start_button.configure(state="normal" if can_start else "disabled")
 
     def _on_mode_selected(self, event):
@@ -384,6 +485,7 @@ class MainWindow(tk.Tk):
         self._update_start_button()
         self.stop_button.configure(state="normal" if is_running else "disabled")
         self.refresh_button.configure(state="disabled" if is_running else "normal")
+        self.change_button.configure(state="disabled" if is_running else "normal")
 
         dropdown_state = "disabled" if is_running else "readonly"
         self.monitor_dropdown.configure(state=dropdown_state)
