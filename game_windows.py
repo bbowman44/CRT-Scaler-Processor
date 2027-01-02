@@ -13,6 +13,7 @@ import win32process
 DWMWA_CLOAKED = 14
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 
+UNKNOWN_EXE = "Unknown exe"
 BORDER_STYLES = win32con.WS_CAPTION | win32con.WS_THICKFRAME
 
 
@@ -203,7 +204,7 @@ def _read_exe_name(process_id):
         return Path(win32process.GetModuleFileNameEx(process, 0)).name
     except pywintypes.error:
         # Windows can refuse this for protected programs or ones run as administrator.
-        return "Unknown exe"
+        return UNKNOWN_EXE
 
 
 if __name__ == "__main__":

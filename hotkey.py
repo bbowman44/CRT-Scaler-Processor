@@ -51,6 +51,9 @@ class KeyCombination:
 
 
 DEFAULT_HOTKEY = KeyCombination(win32con.MOD_CONTROL | win32con.MOD_ALT, ord("L"))
+DEFAULT_PROFILE_HOTKEYS = [
+    KeyCombination(win32con.MOD_CONTROL | win32con.MOD_ALT, ord(number)) for number in "123"
+]
 
 
 class GlobalHotkey:
