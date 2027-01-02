@@ -23,7 +23,7 @@ from game_windows import (
     restore_window,
 )
 from hotkey import GlobalHotkey, KeyCombination
-from settings import load_hotkey, save_hotkey
+from settings import load_hotkey, load_last_display, save_hotkey, save_last_display
 from ui import placeholders, theme
 
 ICON_PATH = Path(__file__).parent.parent / "assets" / "crt.ico"
@@ -73,6 +73,7 @@ class MainWindow(tk.Tk):
         self._add_horizontal_divider()
         self._build_start_stop_bar()
 
+        self._select_last_display()
         self._refresh_game_windows()
         self._prevent_shrinking_below_content()
         self.protocol("WM_DELETE_WINDOW", self._on_window_closed)
@@ -353,16 +354,31 @@ class MainWindow(tk.Tk):
         except OSError:
             self.status.set("Hotkey changed, but not saved")
 
-    def _on_monitor_selected(self, event):
-        self.selected_display = self.displays[self.monitor_dropdown.current()]
-        current_mode = self.selected_display.current_mode
+    def _select_last_display(self):
+        monitor_code, mode = load_last_display()
+        for display in self.displays:
+            if display.monitor_code == monitor_code:
+                is_available = mode in display.available_modes
+                self._choose_display(display, mode if is_available else display.current_mode)
+                return
 
-        self.mode_dropdown.configure(
-            values=self.selected_display.available_modes, state="readonly"
-        )
-        self.selected_mode.set(current_mode)
-        self._choose_mode(current_mode)
+    def _on_monitor_selected(self, event):
+        display = self.displays[self.monitor_dropdown.current()]
+        self._choose_display(display, display.current_mode)
+        self._save_display_choice()
+
+    def _choose_display(self, display, mode):
+        self.selected_display = display
+        self.selected_monitor.set(display)
+        self.mode_dropdown.configure(values=display.available_modes, state="readonly")
+        self._choose_mode(mode)
         self._update_start_button()
+
+    def _save_display_choice(self):
+        try:
+            save_last_display(self.selected_display.monitor_code, self.mode_to_apply)
+        except OSError:
+            self.status.set("Could not save your choice")
 
     def _refresh_game_windows(self):
         self.game_windows = find_game_windows()
@@ -391,9 +407,11 @@ class MainWindow(tk.Tk):
 
     def _on_mode_selected(self, event):
         self._choose_mode(self.selected_display.available_modes[self.mode_dropdown.current()])
+        self._save_display_choice()
 
     def _choose_mode(self, mode):
         self.mode_to_apply = mode
+        self.selected_mode.set(mode)
         self.mode_name.set(mode.short_name)
         self.resolution.set(f"{mode.width} x {mode.height}")
         self.refresh_rate.set(f"{mode.refresh_rate} Hz")
